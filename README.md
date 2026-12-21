@@ -56,6 +56,9 @@ flowchart LR
 - 클럭 하강 에지(negedge)에서 입력 신호 구동
 - 클럭 상승 에지(posedge)에서 Handshake 확인 및 데이터 샘플링
 - 입력 행렬 A, B 쓰기 → 연산 시작 → done 상태 Polling → 결과 레지스터 읽기
+- **Reference Model:** 32비트 입력 행렬을 8비트 원소 4개씩 분리하고 2×2 행렬 곱셈의 기대값을 독립적으로 계산
+- **Self-checking:** `check_result()`에서 기대값과 실제 연산 결과를 `!==`로 비교하여 X/Z를 포함한 불일치를 검출하고 에러 개수에 따라 PASS/FAIL 판정
+- **랜덤 입력:** `$urandom`으로 행렬 A, B를 생성하고 실제 AXI 쓰기와 Reference Model에 동일한 입력값 사용 (현재는 실행당 한 번의 연산)
 
 ### 검증 환경
 
@@ -83,22 +86,34 @@ A = [1 2]   B = [5 6]   C = [19 22]
 done_val=1, result0=19, result1=22, result2=43, result3=50
 ```
 
-4개의 연산 결과가 직접 계산한 기대값과 일치하는 것을 확인했습니다. 현재 테스트벤치는 결과를 출력하는 방식이며, 자동으로 PASS/FAIL을 판정하는 Self-checking 구조는 아직 구현하지 않았습니다.
+위 결과는 초기 통합 동작 검증(Smoke Test)의 기준선입니다. 이후 `check_result()`를 추가하여 동일한 기대값으로 PASS를 확인하고, 기대값 일부를 24 및 47로 변경했을 때 각각 오류가 검출되고 FAIL로 판정되는 것을 확인했습니다. 이는 비교 로직 자체의 검증이며, RTL 오류를 주입한 Mutation Testing 결과는 아닙니다.
 
-이 결과는 단일 입력 행렬 조합에 대한 통합 동작 검증(Smoke Test)이며, 모든 입력 조건의 기능 검증 또는 AXI4-Lite 프로토콜 준수를 보장하지 않습니다.
+**Reference Model 및 랜덤 입력 검증 (2026-12-22)**
+
+```text
+Matrix A = 92153524, Matrix B = 40895e81
+C00: expected=11905, actual=11905
+C01: expected=6776, actual=6776
+C10: expected=22711, actual=22711
+C11: expected=11318, actual=11318
+Errors : 0
+Result : PASS
+```
+
+입력 행렬을 변경하더라도 Reference Model이 기대값을 계산하고 실제 결과와 자동으로 비교합니다. 현재는 단일 실행당 한 조합을 검증했으며, Seed 변경·반복 연산·수치 경계 조건 및 AXI4-Lite 프로토콜 준수 검증은 아직 수행하지 않았습니다.
 
 ## 4. 저장소 구성
 
 | 경로 | 내용 |
 |---|---|
 | `rtl/` | 현재 RTL 설계 코드 |
-| `tb/tb_AXI.sv` | AXI 통합 동작 테스트벤치 |
+| `tb/tb_AXI.sv` | AXI 통합 Self-checking 테스트벤치 및 행렬 곱셈 Reference Model |
 | `archive/tb/` | 초기 검증 단계의 테스트벤치 (현재 빌드 대상이 아니며 인터페이스가 다를 수 있음) |
 | `Learning_Log.md` | 설계 및 검증 과정, 학습 내용과 개선 과제 |
 
 ## 5. 향후 개선 및 검증 계획
 
-- **자동 검증:** 행렬 곱셈 Reference Model, 응답 검사, Timeout 및 Self-checking Testbench를 구현하고 영행렬·단위행렬·최댓값·반복 연산 등으로 검증 범위를 확대합니다.
+- **검증 시나리오 확장:** 구현한 Reference Model 및 Self-checking Testbench를 활용하여 영행렬·단위행렬·최댓값·Reset 없는 반복 연산 등을 검증합니다. Polling/Handshake Timeout, 응답 검사, Seed 관리 및 반복 검증은 추가 구현 예정입니다.
 - **독립적인 AXI 채널 검증:** 현재 Write 모듈은 IDLE에서 AWREADY와 WREADY를 동시에 활성화하지만 AWVALID와 WVALID가 동시에 활성화된 경우에만 Write를 처리합니다. AW/W 채널의 독립적인 Handshake 및 데이터 저장 구조를 개선합니다.
 - **Backpressure 및 연산 타이밍 검증:** RREADY에 따른 읽기 데이터 유지, done과 실제 결과 유효 시점, 반복 연산 및 Reset 동작을 검증합니다. 현재 PE의 누산 레지스터와 출력은 clear로 초기화되며 Reset만으로 완전히 초기화되지는 않습니다.
 - **프로토콜 기능 보완:** AXI4-Lite 호환성을 목표로 하는 경우 WSTRB와 오류 응답 처리를 추가합니다.
