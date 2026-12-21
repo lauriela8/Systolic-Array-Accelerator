@@ -1,0 +1,6 @@
+# Simulation artifacts
+*.vvp
+*.vcd
+*.fst
+*.log
+*.wlf
