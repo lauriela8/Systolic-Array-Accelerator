@@ -23,11 +23,15 @@ module AC_AXI_W_Slave (
     output logic [7:0] a10,
     output logic [7:0] a11,
     output logic [7:0] b00,
-    output logic [7:0] b01, 
+    output logic [7:0] b01,
     output logic [7:0] b10,
     output logic [7:0] b11
 );
     logic [31:0] REG_A, REG_B;
+    logic [31:0] awaddr_reg;
+    logic        aw_received;
+    logic [31:0] wdata_reg;
+    logic        w_received;
 
     assign a00 = REG_A[7:0];
     assign a01 = REG_A[15:8];
@@ -38,52 +42,59 @@ module AC_AXI_W_Slave (
     assign b10 = REG_B[23:16];
     assign b11 = REG_B[31:24];
 
-    typedef enum {
-        IDLE,
-        RESP
-    } e_state;
-
-    e_state c_state, n_state;
+    assign AWREADY = !aw_received;
+    assign WREADY = !w_received;
 
     always_ff @(posedge clk) begin
         if (reset) begin
-            c_state <= IDLE;
-            REG_A <= 32'd0;
-            REG_B <= 32'd0;
+            aw_received <= 1'b0;
+            awaddr_reg  <= 32'd0;
         end else begin
-            c_state <= n_state;
-            if (AWVALID && WVALID && c_state == IDLE) begin
-                if (AWADDR[4:2] == 3'd1) REG_A <= WDATA;
-                else if (AWADDR[4:2] == 3'd2) REG_B <= WDATA;
+            if (AWVALID && AWREADY) begin
+                awaddr_reg  <= AWADDR;
+                aw_received <= 1'b1;
+            end else if (BVALID && BREADY) begin
+                aw_received <= 1'b0;
             end
         end
     end
 
-    always_comb begin
-        n_state = c_state;
-        start = 1'b0;
-        AWREADY = 1'b0;
-        WREADY = 1'b0;
-        BVALID = 1'b0;
-        BRESP = 2'b00;
-        case (c_state)
-            IDLE: begin
-                AWREADY = 1'b1;
-                WREADY  = 1'b1;
-                if (AWVALID && WVALID) begin
-                    n_state = RESP;
-                    if (AWADDR[4:2] == 3'd0 && WDATA[0]) begin
-                        start = 1;
-                    end
-                end
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            w_received <= 1'b0;
+            wdata_reg  <= 32'd0;
+        end else begin
+            if (WVALID && WREADY) begin
+                wdata_reg  <= WDATA;
+                w_received <= 1'b1;
+            end else if (BVALID && BREADY) begin
+                w_received <= 1'b0;
             end
-            RESP: begin
-                BVALID = 1'b1;
-                if (BREADY) begin 
-                    n_state = IDLE;
-                end
+        end
+    end
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            REG_A   <= 32'd0;
+            REG_B   <= 32'd0;
+            BVALID  <= 1'b0;
+            start   <= 1'b0;
+            BRESP <= 2'b00;
+        end else begin
+            start   <= 1'b0;
+            if (aw_received && w_received && !BVALID) begin
+                BRESP <= 2'b00;
+                case (awaddr_reg[4:2])
+                    3'd0: start <= wdata_reg[0];
+                    3'd1: REG_A <= wdata_reg;
+                    3'd2: REG_B <= wdata_reg;
+                    default: BRESP <= 2'b10;
+                endcase
+                BVALID <= 1'b1;
+            end else if (BVALID && BREADY) begin
+                BVALID <= 1'b0;
             end
-        endcase
+        end
     end
 
 endmodule
